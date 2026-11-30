@@ -18,9 +18,11 @@ El tag marca el estado del repositorio en cada entrega.
 | 2 · Infraestructura | [entrega-2-infraestructura](entrega-2-infraestructura/) | `v2-infraestructura` |
 | 3 · Comunicación | [entrega-3-comunicacion](entrega-3-comunicacion/) | `v3-comunicacion` |
 | 4 · Middleware | [entrega-4-middleware](entrega-4-middleware/) | `v4-middleware` |
-| 5 · Seguridad y confiabilidad | [entrega-5-seguridad](entrega-5-seguridad/) | `v5-seguridad` |
-| 6 · Patrones y escalabilidad | [entrega-6-patrones](entrega-6-patrones/) | `v6-patrones` |
+| 5 · Seguridad y confiabilidad | [entrega-5-seguridad](entrega-5-seguridad/) | `v5-seguridad` (lo entregado; completada en `v6-final`) |
+| 6 · Patrones y escalabilidad | [entrega-6-patrones](entrega-6-patrones/) | `v6-final` |
 | Final · Integración y demo | [final](final/) | `v6-final` |
+
+Las entregas 0, 1 y 2 se subieron en el mismo commit, así que sus tres tags apuntan a ese commit.
 
 Los PDF de cada entrega están en [`pdf/`](pdf/) y se regeneran con `python docs/pdc/generar_pdfs.py`.
 

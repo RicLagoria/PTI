@@ -8,7 +8,7 @@
 | Campo | Valor |
 |---|---|
 | **Grupo N°** | 1 (Godoy – Iriarte – Lagoria) |
-| **Tag / Release** | `v6-patrones` |
+| **Tag / Release** | `v6-final` |
 | **Rama** | `pdc/final` |
 
 ## Checklist

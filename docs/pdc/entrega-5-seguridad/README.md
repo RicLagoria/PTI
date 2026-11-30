@@ -10,7 +10,7 @@
 | Campo | Valor |
 |---|---|
 | **Grupo N°** | 1 (Godoy – Iriarte – Lagoria) |
-| **Tag / Release de esta entrega** | `v5-seguridad` |
+| **Tag / Release de esta entrega** | `v5-seguridad` (lo entregado el 04/11) · esta versión completa: `v6-final` |
 | **Rama** | `pdc/final` |
 
 ## Checklist de la entrega
