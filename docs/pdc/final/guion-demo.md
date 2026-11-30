@@ -6,7 +6,7 @@ Ensayarlo entero al menos una vez el día anterior, con la PC que se va a usar.
 
 ```bash
 docker compose -f despliegue/compose.dev.yml -f despliegue/compose.pdc.yml up -d
-docker compose -p agrovision-entrenamiento -f despliegue/compose.ia.yml -f despliegue/compose.ia.cpu.yml up -d ia-entrenamiento-api ia-entrenamiento-worker entrenador-web
+CLIENTE_API_URL=https://host.docker.internal/api docker compose -p agrovision-entrenamiento -f despliegue/compose.ia.yml -f despliegue/compose.ia.cpu.yml up -d ia-entrenamiento-api ia-entrenamiento-worker entrenador-web
 docker compose -f despliegue/compose.dev.yml -f despliegue/compose.pdc.yml ps   # todo "healthy" o "Up"
 ```
 

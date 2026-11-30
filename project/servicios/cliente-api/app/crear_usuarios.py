@@ -62,6 +62,8 @@ EQUIPO = [
         "nombre_completo": "Usuario de solo lectura",
         "rol": "lector",
         "password": "Lector2026!",
+        # No es una cuenta de GitHub: sin esto mostraría el avatar de un desconocido.
+        "avatar_url": None,
     },
 ]
 
@@ -70,7 +72,7 @@ def main():
     with auth._conexion() as con:
         for persona in EQUIPO:
             password_hash = auth.hashear_password(persona["password"])
-            avatar_url = f"https://github.com/{persona['username']}.png"
+            avatar_url = persona.get("avatar_url", f"https://github.com/{persona['username']}.png")
             con.execute(
                 """
                 INSERT INTO usuarios (username, password_hash, nombre_completo, rol, avatar_url)

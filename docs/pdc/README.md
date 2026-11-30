@@ -36,7 +36,8 @@ bash despliegue/pdc/generar-certificado.sh
 docker compose -f despliegue/compose.dev.yml -f despliegue/compose.pdc.yml up -d --build
 
 # 3. Plano IA (entrenador): http://localhost:8003
-docker compose -p agrovision-entrenamiento -f despliegue/compose.ia.yml -f despliegue/compose.ia.cpu.yml up -d --build ia-entrenamiento-api ia-entrenamiento-worker entrenador-web
+#    CLIENTE_API_URL: el login del entrenador pasa por el gateway, porque el 8000 ya no está publicado
+CLIENTE_API_URL=https://host.docker.internal/api docker compose -p agrovision-entrenamiento -f despliegue/compose.ia.yml -f despliegue/compose.ia.cpu.yml up -d --build ia-entrenamiento-api ia-entrenamiento-worker entrenador-web
 ```
 
 ## Scripts de prueba

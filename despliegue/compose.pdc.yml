@@ -4,6 +4,11 @@
 #   docker compose -f despliegue/compose.dev.yml -f despliegue/compose.pdc.yml up -d --build
 #   -> https://localhost   (el navegador avisa: el certificado es autofirmado)
 #
+# El entrenador (plano IA) valida el login contra cliente-api, que acá ya no
+# publica el 8000: hay que levantarlo apuntando al gateway:
+#   CLIENTE_API_URL=https://host.docker.internal/api docker compose -p agrovision-entrenamiento \
+#     -f despliegue/compose.ia.yml -f despliegue/compose.ia.cpu.yml up -d ia-entrenamiento-api ia-entrenamiento-worker entrenador-web
+#
 # Qué cambia respecto de compose.dev.yml:
 #   - Seguridad: entra todo por el gateway con HTTPS (443) y el 80 redirige.
 #     La base, cliente-api, ia-inferencia y el registro dejan de publicar
