@@ -374,13 +374,20 @@ def fusionar_detecciones_vecinas(
             pixeles = a_pixeles([(lat, lon) for lon, lat in anillo])
             plano = [int(round(v)) for punto in pixeles for v in punto]
 
+            # El GeoJSON redondea las coordenadas (9 decimales) y eso puede dejar
+            # una esquirla de la unión con menos de 4 puntos: un polígono inválido
+            # con el que ST_Intersects falla después, en suprimir_detecciones_anidadas
+            # ("TopologyException"), y el análisis termina en error. Por eso se
+            # vuelve a validar al insertar, igual que en insertar_detecciones.
             con.execute(
                 """
                 INSERT INTO detecciones
                     (analisis_id, clase, confianza, ubicacion, box_global_px, fila, col,
                      contorno, contorno_global_px, escala)
                 VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s, %s, %s,
-                        ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s, %s)
+                        ST_Multi(ST_CollectionExtract(
+                            ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)), 3)),
+                        %s, %s)
                 """,
                 (
                     analisis_id, fila["clase"], fila["confianza"], fila["lon"], fila["lat"],
