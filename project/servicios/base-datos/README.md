@@ -25,6 +25,7 @@ volumen de datos vacío:
   cada detección guarda de qué pasada salió. Reemplaza a la columna de 04, que
   este archivo migra y borra.
 - `06_roles.sql` — el `rol` pasa a restringir acciones (lector, colaborador, admin) y se valida con una restricción `CHECK`.
+- `07_control.sql` — la orden de pausar o cancelar un análisis en curso (`analisis.control`). Va en la base y no en memoria porque el pedido puede caer en otra réplica de `cliente-api` que la que corre el análisis.
 
 ## Aplicar una migración a una base que ya existe
 
@@ -37,6 +38,7 @@ docker compose -f despliegue/compose.dev.yml exec -T db psql -U agrovision -d ag
 docker compose -f despliegue/compose.dev.yml exec -T db psql -U agrovision -d agrovision < project/servicios/base-datos/init/04_escala.sql
 docker compose -f despliegue/compose.dev.yml exec -T db psql -U agrovision -d agrovision < project/servicios/base-datos/init/05_cascada.sql
 docker compose -f despliegue/compose.dev.yml exec -T db psql -U agrovision -d agrovision < project/servicios/base-datos/init/06_roles.sql
+docker compose -f despliegue/compose.dev.yml exec -T db psql -U agrovision -d agrovision < project/servicios/base-datos/init/07_control.sql
 ```
 
 Sin eso, `cliente-api` falla al guardar las detecciones de un análisis, porque

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AgroVision - Cliente API
-  version: 1.0.0
+  version: 1.1.0
   description: 'API del plano Cliente que consume cliente-web: login con JWT, carga de ortomosaicos (GeoTIFF→COG),
 
     teselas XYZ, análisis (SSE o por lotes), historial, exportación y estadísticas.
@@ -165,7 +165,11 @@ paths:
       summary: Analizar Campo Stream
       description: 'Consume el generador de analisis.py y transmite cada bloque vía Server-Sent Events.
 
-        Cada corrida queda guardada en la tabla analisis (no pisa la anterior).'
+        Cada corrida queda guardada en la tabla analisis (no pisa la anterior).
+
+        Al terminar manda un evento `fin`: recién ahí está todo guardado, fusión
+        incluida, y el navegador puede cerrar. Si cierra antes, el análisis se corta
+        y queda en estado error.'
       operationId: analizar_campo_stream_imagenes__imagen_id__analizar_stream_get
       parameters:
       - name: imagen_id
@@ -285,6 +289,96 @@ paths:
       summary: Obtener Analisis Pasado
       description: Para volver a ver un análisis viejo sin tener que re-ejecutarlo.
       operationId: obtener_analisis_pasado_imagenes__imagen_id__analisis__analisis_id__get
+      parameters:
+      - name: imagen_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Imagen Id
+      - name: analisis_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Analisis Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /imagenes/{imagen_id}/analisis/{analisis_id}/pausar:
+    post:
+      summary: Pausar Analisis
+      description: Deja el análisis quieto después del bloque que está procesando, hasta reanudarlo.
+      operationId: pausar_analisis_imagenes__imagen_id__analisis__analisis_id__pausar_post
+      parameters:
+      - name: imagen_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Imagen Id
+      - name: analisis_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Analisis Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /imagenes/{imagen_id}/analisis/{analisis_id}/reanudar:
+    post:
+      summary: Reanudar Analisis
+      description: Sigue un análisis en pausa. No deshace una cancelación.
+      operationId: reanudar_analisis_imagenes__imagen_id__analisis__analisis_id__reanudar_post
+      parameters:
+      - name: imagen_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Imagen Id
+      - name: analisis_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Analisis Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /imagenes/{imagen_id}/analisis/{analisis_id}/cancelar:
+    post:
+      summary: Cancelar Analisis
+      description: Termina el análisis después del bloque en curso. Lo hecho queda guardado, con estado cancelado.
+      operationId: cancelar_analisis_imagenes__imagen_id__analisis__analisis_id__cancelar_post
       parameters:
       - name: imagen_id
         in: path

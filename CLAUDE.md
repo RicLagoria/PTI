@@ -15,9 +15,9 @@ El sistema se está partiendo en tres planos desplegables por separado (IA, Clie
 - `ia-inferencia` — FastAPI. `POST /detectar` recibe un lote de teselas y devuelve las cajas y, con un modelo de segmentación, el contorno de cada mancha (`contorno_local`); carga `datos/modelos/activo/best.pt` en cada pedido, así que activar otra versión no requiere reiniciarlo. `GET /modelo` informa `tarea` (`segment` o `detect`), que sale del `.pt`.
 - `ia-entrenamiento` — una imagen, dos comandos: la API (aportes de labelme, entrenamientos con progreso por SSE, registro de versiones; todo con autenticación salvo `GET /salud`) y el worker, que se puede escalar a varias réplicas. Con el registro vacío siembra `semilla/train-3` como modelo activo. Entrena contornos o cajas y en CPU o GPU (ver "Tareas y dispositivo"). Detalle en su README.
 - `cliente-api` — FastAPI con login real (JWT contra PostgreSQL). Dueño de las cuentas: emite los tokens que usan los dos fronts, el de análisis y el del entrenador. Dueño también de los ortomosaicos y de todo lo geoespacial; para analizar manda lotes de teselas a `ia-inferencia` y georreferencia lo que vuelve, contornos incluidos (`georref.py`).
-- `cliente-web` — React + Leaflet: el front del MVP, con el login conectado a `cliente-api`. Dibuja un `Polygon` por detección con contorno y cae al marcador cuando no lo hay.
+- `cliente-web` — React + Leaflet: el front del MVP, con el login conectado a `cliente-api`. Dibuja un `Polygon` por detección con contorno y cae al marcador cuando no lo hay. El análisis en vivo sigue corriendo al ir a otra página (`src/context/AnalisisContext.tsx`).
 - `entrenador-web` — React: subir aportes, entrenar (eligiendo contornos/cajas y CPU/GPU) y activar versiones. No tiene backend propio; habla directo con la API de `ia-entrenamiento`. **Tiene login, con las mismas cuentas que `cliente-web`**: su nginx reenvía `/auth` a `cliente-api`, que es quien las valida (ver "El login del entrenador").
-- `base-datos` — esquema de PostgreSQL + PostGIS en `init/`, que Postgres corre **una sola vez** al crear el volumen: `01_esquema.sql` (tabla `usuarios`), `02_analisis.sql` (`ortomosaicos`, `analisis`, `detecciones`), `03_segmentacion.sql` (el contorno de cada detección), `04_escala.sql` (a qué escala corrió cada análisis) y `05_cascada.sql` (varias pasadas por análisis; reemplaza la columna de 04). Sobre una base que ya existe hay que aplicar los archivos nuevos a mano, son idempotentes; ver su README. Las cuentas del equipo se cargan con `cliente-api/app/crear_usuarios.py`.
+- `base-datos` — esquema de PostgreSQL + PostGIS en `init/`, que Postgres corre **una sola vez** al crear el volumen: `01_esquema.sql` (tabla `usuarios`), `02_analisis.sql` (`ortomosaicos`, `analisis`, `detecciones`), `03_segmentacion.sql` (el contorno de cada detección), `04_escala.sql` (a qué escala corrió cada análisis), `05_cascada.sql` (varias pasadas por análisis; reemplaza la columna de 04), `06_roles.sql` (el rol restringe acciones) y `07_control.sql` (pausar y cancelar un análisis en curso). Sobre una base que ya existe hay que aplicar los archivos nuevos a mano, son idempotentes; ver su README. Las cuentas del equipo se cargan con `cliente-api/app/crear_usuarios.py`.
 
 Compartido y despliegue:
 
@@ -85,7 +85,21 @@ nada, igual que en `cliente-web`.
   real, de los pares de la misma clase que se tocan, 284 estaban dentro de una
   misma celda (manchas que el modelo separó a propósito) y 54 cruzaban el borde.
   El navegador ya recibió las piezas sueltas por SSE, así que el chunk final
-  avisa con `fusion` y hay que recargar para ver lo guardado.
+  avisa con `fusion`, y `cliente-web` vuelve a leer el análisis guardado al
+  recibir el evento `fin`.
+- **El stream del análisis termina con un evento `fin`, y el navegador tiene que
+  esperarlo.** Cerrar el `EventSource` corta el análisis en el servidor (queda en
+  `error`), y la fusión corre después del último bloque: antes el front cerraba
+  al ver ese bloque y se la salteaba. Por eso el `EventSource` vive en
+  `AnalisisContext` y no en `FieldView`, que se desmonta al cambiar de página.
+- **Pausar y cancelar no le hablan al proceso que corre el análisis.** Con varias
+  réplicas de `cliente-api`, el `POST .../pausar` puede caer en otra que la que
+  tiene el stream abierto. La orden se anota en `analisis.control` y el
+  generador la lee entre un bloque y el siguiente (`analisis._atender_control`);
+  el efecto le llega al navegador por el stream, con `pausado` o `cancelado` en
+  un chunk. En pausa manda un chunk cada 15 s para que ningún proxy cierre la
+  conexión por inactividad (Cloudflare corta a los 100 s). Cancelar no fusiona
+  lo procesado: queda tal cual, con estado `cancelado`.
 - **Después de fusionar se suprimen las detecciones anidadas.** YOLO hace NMS
   sobre las cajas y no sobre las máscaras, así que la misma mancha puede quedar
   detectada dos veces, una adentro de la otra: medido, el 74 % de los pares que

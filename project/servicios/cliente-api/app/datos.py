@@ -103,10 +103,51 @@ def crear_analisis(
 def finalizar_analisis(analisis_id: int, celdas_activas: int, estado: str) -> None:
     with conexion() as con:
         con.execute(
-            "UPDATE analisis SET fecha_fin = now(), celdas_activas = %s, estado = %s WHERE id = %s",
+            """
+            UPDATE analisis
+               SET fecha_fin = now(), celdas_activas = %s, estado = %s, control = NULL
+             WHERE id = %s
+            """,
             (celdas_activas, estado, analisis_id),
         )
         con.commit()
+
+
+# Pausar, reanudar y cancelar (ver base-datos/init/07_control.sql). La orden se
+# anota en la base porque el pedido puede caer en cualquier réplica de
+# cliente-api, y el análisis corre en una sola: la que tiene abierto su stream.
+
+def leer_control(analisis_id: int) -> Optional[str]:
+    """La orden pendiente para un análisis en curso: None, 'pausar' o 'cancelar'."""
+    with conexion() as con:
+        fila = con.execute("SELECT control FROM analisis WHERE id = %s", (analisis_id,)).fetchone()
+    return fila["control"] if fila else None
+
+
+def ordenar_control(analisis_id: int, accion: str) -> bool:
+    """
+    Anota 'pausar', 'reanudar' o 'cancelar'. Devuelve False si el análisis ya no
+    está en curso. Reanudar solo borra una pausa: si en el medio alguien canceló,
+    la cancelación gana.
+    """
+    if accion == "reanudar":
+        consulta = """
+            UPDATE analisis SET control = NULL
+             WHERE id = %s AND estado = 'en_progreso' AND control IS DISTINCT FROM 'cancelar'
+            RETURNING id
+        """
+        parametros = (analisis_id,)
+    else:
+        consulta = """
+            UPDATE analisis SET control = %s
+             WHERE id = %s AND estado = 'en_progreso'
+            RETURNING id
+        """
+        parametros = (accion, analisis_id)
+    with conexion() as con:
+        fila = con.execute(consulta, parametros).fetchone()
+        con.commit()
+    return fila is not None
 
 
 def obtener_analisis(analisis_id: int) -> Optional[Dict]:

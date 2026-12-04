@@ -16,7 +16,7 @@ import reportes
 from analisis import ejecutar_inspeccion_segmentada
 from teselas import renderizar_tesela_png
 
-app = FastAPI(title="AgroVision - Cliente API", version="1.0.0")
+app = FastAPI(title="AgroVision - Cliente API", version="1.1.0")
 
 # Antes aceptaba cualquier origen ("*"); con login real de por medio eso ya
 # no alcanza (las credenciales no pueden viajar a un origen comodín).
@@ -187,6 +187,9 @@ def analizar_campo_stream(
     """
     Consume el generador de analisis.py y transmite cada bloque vía Server-Sent Events.
     Cada corrida queda guardada en la tabla analisis (no pisa la anterior).
+    Al terminar manda un evento `fin`: recién ahí está todo guardado, fusión
+    incluida, y el navegador puede cerrar. Si cierra antes, el análisis se corta
+    y queda en estado error.
     """
     def generador_eventos():
         try:
@@ -199,6 +202,11 @@ def analizar_campo_stream(
                 escalas=_escalas(escalas)
             ):
                 yield f"data: {json.dumps(chunk)}\n\n"
+            # Hace falta un evento propio: si el stream solo terminara, el
+            # EventSource lo tomaría como un corte y volvería a conectarse, o
+            # sea, a lanzar otro análisis. Antes el front cerraba al ver el
+            # último bloque, y eso cortaba la fusión que viene después.
+            yield "event: fin\ndata: {}\n\n"
         except Exception as e:
             # Si algo se corta a mitad de camino (ia-inferencia no responde, se
             # cae la base, etc.) mejor cerrar el stream prolijo: si dejamos que
@@ -252,6 +260,36 @@ def _analisis_de_la_imagen(imagen_id: str, analisis_id: int) -> dict:
     if fila is None or fila["ortomosaico_id"] != imagen_id:
         raise HTTPException(status_code=404, detail="Análisis no encontrado.")
     return fila
+
+
+# Pausar, reanudar y cancelar un análisis en curso. No le hablan al proceso que
+# lo corre, que puede ser otra réplica: anotan la orden en la base y el análisis
+# la lee entre un bloque y el siguiente (ver analisis._atender_control). La
+# respuesta solo confirma que quedó anotada; el efecto llega por el stream, con
+# un chunk que lleva `pausado` o `cancelado`.
+def _ordenar(imagen_id: str, analisis_id: int, accion: str) -> dict:
+    _analisis_de_la_imagen(imagen_id, analisis_id)
+    if not datos.ordenar_control(analisis_id, accion):
+        raise HTTPException(status_code=409, detail="El análisis ya no está en curso.")
+    return {"analisis_id": analisis_id, "accion": accion}
+
+
+@app.post("/imagenes/{imagen_id}/analisis/{analisis_id}/pausar")
+def pausar_analisis(imagen_id: str, analisis_id: int, usuario=Depends(auth.requiere_rol("colaborador"))):
+    """Deja el análisis quieto después del bloque que está procesando, hasta reanudarlo."""
+    return _ordenar(imagen_id, analisis_id, "pausar")
+
+
+@app.post("/imagenes/{imagen_id}/analisis/{analisis_id}/reanudar")
+def reanudar_analisis(imagen_id: str, analisis_id: int, usuario=Depends(auth.requiere_rol("colaborador"))):
+    """Sigue un análisis en pausa. No deshace una cancelación."""
+    return _ordenar(imagen_id, analisis_id, "reanudar")
+
+
+@app.post("/imagenes/{imagen_id}/analisis/{analisis_id}/cancelar")
+def cancelar_analisis(imagen_id: str, analisis_id: int, usuario=Depends(auth.requiere_rol("colaborador"))):
+    """Termina el análisis después del bloque en curso. Lo hecho queda guardado, con estado cancelado."""
+    return _ordenar(imagen_id, analisis_id, "cancelar")
 
 
 @app.get("/imagenes/{imagen_id}/analisis")
