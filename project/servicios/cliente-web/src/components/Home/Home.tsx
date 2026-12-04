@@ -18,6 +18,7 @@ import { motion } from "framer-motion";
 import { Leaf, Image, LayoutGrid, Settings2, UserCircle2, ChevronDown, User, LogOut } from "lucide-react";
 
 import { useAppContext } from "../../context/AppContext";
+import { useAnalisis } from "../../context/AnalisisContext";
 import LoginPage from "../login/LoginPage";
 import { obtenerEstadisticas } from "../../services/EstadisticasService";
 
@@ -29,6 +30,7 @@ const tabs = [
 
 export default function Home() {
   const { isLoggedIn, perfil, cerrarSesion } = useAppContext();
+  const { analizando, pausado, progreso } = useAnalisis();
   const location = useLocation();
   const navegar = useNavigate();
   const [ultimoAnalisis, setUltimoAnalisis] = useState<string | null>(null);
@@ -74,6 +76,22 @@ export default function Home() {
                 >
                   <Icon className="h-4 w-4" />
                   {tab.label}
+                  {/* El análisis sigue aunque se cambie de página: esto avisa
+                      desde cualquier pestaña que todavía está corriendo. */}
+                  {tab.path === "/campo" && analizando && (
+                    <span
+                      className="flex items-center gap-1 text-xs font-semibold"
+                      title={pausado ? "Hay un análisis en pausa" : "Hay un análisis en curso"}
+                    >
+                      <span className="relative flex h-2 w-2">
+                        {!pausado && (
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        )}
+                        <span className={`relative inline-flex h-2 w-2 rounded-full ${pausado ? "bg-amber-400" : "bg-emerald-500"}`} />
+                      </span>
+                      {Math.round(progreso?.progreso_pct ?? 0)}%{pausado && " · pausa"}
+                    </span>
+                  )}
                 </Link>
               </NavbarItem>
             );

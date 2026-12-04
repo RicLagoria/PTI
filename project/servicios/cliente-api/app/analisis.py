@@ -1,5 +1,6 @@
 import math
 import os
+import time
 from typing import Generator, List, Optional
 import cv2
 
@@ -89,10 +90,37 @@ def ejecutar_inspeccion_segmentada(
     )
     print(f"[INICIO] analisis={analisis_id} {total_celdas} celdas en {total_bloques} bloques. imgsz={tamano_tile} ({detalle})")
 
+    def estado_actual(escala: int) -> dict:
+        return {
+            "analisis_id": analisis_id,
+            "escala": escala,
+            "bloque": bloque_global,
+            "total_bloques": total_bloques,
+            "progreso_pct": round((bloque_global / total_bloques) * 100, 1) if total_bloques else 100.0,
+            "activas": 0,
+            "detecciones": [],
+            "total_acumuladas": total_acumuladas,
+        }
+
     try:
+        # Un primer chunk antes de procesar nada: así el navegador sabe el id
+        # del análisis desde el arranque, que es lo que necesita para pausarlo
+        # o cancelarlo, sin esperar a que termine el primer bloque.
+        yield estado_actual(pasadas[0]["geo"].escala if pasadas else 1)
+
         for pasada in pasadas:
             geo = pasada["geo"]
             for segmento in pasada["segmentos"]:
+                # Entre un bloque y el siguiente se mira si alguien pidió pausar
+                # o cancelar (ver _atender_control).
+                if (yield from _atender_control(analisis_id, estado_actual(geo.escala))):
+                    # Lo hecho queda guardado tal cual, sin fusionar: cancelar es
+                    # cortar ya, y la fusión de una pasada a medias puede tardar.
+                    estado_final = "cancelado"
+                    print(f"[CANCELADO] analisis={analisis_id} en el bloque {bloque_global}/{total_bloques}")
+                    yield {**estado_actual(geo.escala), "cancelado": True}
+                    return
+
                 celdas_por_id = {}
                 lote_a_enviar = []
 
@@ -185,6 +213,14 @@ def ejecutar_inspeccion_segmentada(
         print("\n[AVISO] Inspección detenida manualmente.")
         estado_final = "error"
 
+    except GeneratorExit:
+        # Quien consumía el generador lo cerró antes del final: en el stream,
+        # el navegador cortó la conexión. Lo guardado está a medias (y sin
+        # fusionar), así que no puede quedar como completo en el historial.
+        print(f"[CORTADO] analisis={analisis_id}: se cerró la conexión antes de terminar")
+        estado_final = "error"
+        raise
+
     except Exception as e:
         print(f"[ERROR] analisis={analisis_id}: {e}")
         estado_final = "error"
@@ -195,3 +231,42 @@ def ejecutar_inspeccion_segmentada(
             pasada["geo"].cerrar()
         datos.finalizar_analisis(analisis_id, celdas_activas=total_activas, estado=estado_final)
         print(f"[GUARDADO] analisis={analisis_id} ({total_acumuladas} detecciones, estado={estado_final})")
+
+
+# Cada cuánto se vuelve a mirar la orden durante una pausa, y cada cuánto se le
+# manda al navegador un chunk de "sigo en pausa". Ese latido hace falta: sin
+# datos por un rato, un proxy cierra la conexión (el túnel de Cloudflare corta a
+# los 100 s), y cerrar el stream corta el análisis.
+PAUSA_CONSULTA_S = 1
+PAUSA_LATIDO_S = 15
+
+
+def _atender_control(analisis_id: int, estado: dict) -> Generator[dict, None, bool]:
+    """
+    Mira la orden pendiente del análisis (datos.leer_control) y la cumple.
+    Devuelve True si hay que cancelar. Si la orden es pausar, se queda acá,
+    entre dos bloques, hasta que se reanude o se cancele; mientras tanto avisa
+    con chunks que llevan `pausado`. Es un generador para poder ceder esos
+    chunks al stream: se usa con `yield from`.
+    """
+    orden = datos.leer_control(analisis_id)
+    if orden == "cancelar":
+        return True
+    if orden != "pausar":
+        return False
+
+    print(f"[PAUSA] analisis={analisis_id} en el bloque {estado['bloque']}/{estado['total_bloques']}")
+    yield {**estado, "pausado": True}
+    ultimo_aviso = time.monotonic()
+    while True:
+        time.sleep(PAUSA_CONSULTA_S)
+        orden = datos.leer_control(analisis_id)
+        if orden == "cancelar":
+            return True
+        if orden != "pausar":
+            print(f"[REANUDA] analisis={analisis_id}")
+            yield {**estado, "pausado": False}
+            return False
+        if time.monotonic() - ultimo_aviso >= PAUSA_LATIDO_S:
+            yield {**estado, "pausado": True}
+            ultimo_aviso = time.monotonic()

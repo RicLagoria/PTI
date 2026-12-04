@@ -103,10 +103,51 @@ def crear_analisis(
 def finalizar_analisis(analisis_id: int, celdas_activas: int, estado: str) -> None:
     with conexion() as con:
         con.execute(
-            "UPDATE analisis SET fecha_fin = now(), celdas_activas = %s, estado = %s WHERE id = %s",
+            """
+            UPDATE analisis
+               SET fecha_fin = now(), celdas_activas = %s, estado = %s, control = NULL
+             WHERE id = %s
+            """,
             (celdas_activas, estado, analisis_id),
         )
         con.commit()
+
+
+# Pausar, reanudar y cancelar (ver base-datos/init/07_control.sql). La orden se
+# anota en la base porque el pedido puede caer en cualquier réplica de
+# cliente-api, y el análisis corre en una sola: la que tiene abierto su stream.
+
+def leer_control(analisis_id: int) -> Optional[str]:
+    """La orden pendiente para un análisis en curso: None, 'pausar' o 'cancelar'."""
+    with conexion() as con:
+        fila = con.execute("SELECT control FROM analisis WHERE id = %s", (analisis_id,)).fetchone()
+    return fila["control"] if fila else None
+
+
+def ordenar_control(analisis_id: int, accion: str) -> bool:
+    """
+    Anota 'pausar', 'reanudar' o 'cancelar'. Devuelve False si el análisis ya no
+    está en curso. Reanudar solo borra una pausa: si en el medio alguien canceló,
+    la cancelación gana.
+    """
+    if accion == "reanudar":
+        consulta = """
+            UPDATE analisis SET control = NULL
+             WHERE id = %s AND estado = 'en_progreso' AND control IS DISTINCT FROM 'cancelar'
+            RETURNING id
+        """
+        parametros = (analisis_id,)
+    else:
+        consulta = """
+            UPDATE analisis SET control = %s
+             WHERE id = %s AND estado = 'en_progreso'
+            RETURNING id
+        """
+        parametros = (accion, analisis_id)
+    with conexion() as con:
+        fila = con.execute(consulta, parametros).fetchone()
+        con.commit()
+    return fila is not None
 
 
 def obtener_analisis(analisis_id: int) -> Optional[Dict]:
@@ -374,13 +415,20 @@ def fusionar_detecciones_vecinas(
             pixeles = a_pixeles([(lat, lon) for lon, lat in anillo])
             plano = [int(round(v)) for punto in pixeles for v in punto]
 
+            # El GeoJSON redondea las coordenadas (9 decimales) y eso puede dejar
+            # una esquirla de la unión con menos de 4 puntos: un polígono inválido
+            # con el que ST_Intersects falla después, en suprimir_detecciones_anidadas
+            # ("TopologyException"), y el análisis termina en error. Por eso se
+            # vuelve a validar al insertar, igual que en insertar_detecciones.
             con.execute(
                 """
                 INSERT INTO detecciones
                     (analisis_id, clase, confianza, ubicacion, box_global_px, fila, col,
                      contorno, contorno_global_px, escala)
                 VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s, %s, %s,
-                        ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s, %s)
+                        ST_Multi(ST_CollectionExtract(
+                            ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)), 3)),
+                        %s, %s)
                 """,
                 (
                     analisis_id, fila["clase"], fila["confianza"], fila["lon"], fila["lat"],

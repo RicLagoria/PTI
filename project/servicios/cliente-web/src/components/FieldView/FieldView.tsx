@@ -18,7 +18,7 @@ import {
   DropdownMenu,
   DropdownItem,
 } from "@heroui/react";
-import { Camera, MapPin, UploadCloud, Radar, History, FileJson, FileSpreadsheet, FileText, Eye, User, ScanSearch, MoreVertical, Download } from "lucide-react";
+import { Camera, MapPin, UploadCloud, Radar, History, FileJson, FileSpreadsheet, FileText, Eye, User, ScanSearch, MoreVertical, Download, Pause, Play, Square } from "lucide-react";
 import { MapContainer, TileLayer, Marker, Polygon, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
 import type { LatLngBoundsExpression } from "leaflet";
@@ -29,7 +29,6 @@ import {
   obtenerMetadata,
   urlTeselas,
   subirImagen,
-  analizarEnVivo,
   listarHistorialAnalisis,
   obtenerAnalisisPasado,
   urlExportarGeoJSON,
@@ -39,13 +38,13 @@ import {
   obtenerPdfBlob,
   type ImagenMeta,
   type Deteccion,
-  type ChunkAnalisis,
   type AnalisisHistorial,
   type AnalisisDetalle,
 } from "../../services/ImagenesService";
+import { useAppContext } from "../../context/AppContext";
+import { useAnalisis } from "../../context/AnalisisContext";
 
 const PALETA_CLASES = ["#34d399", "#60a5fa", "#f472b6", "#fbbf24", "#a78bfa", "#f87171", "#22d3ee", "#fb923c"];
-const ALTO_MAX_MAPA = 560;
 
 function colorDeClase(clase: string): string {
   let hash = 0;
@@ -274,12 +273,24 @@ function desglosePorClase(detecciones: Deteccion[]) {
 const ESTADO_ESTILO: Record<string, string> = {
   completo: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
   error: "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300",
+  cancelado: "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300",
   en_progreso: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
 };
 
 export default function FieldView() {
+  // El rol lector solo mira: no sube ortomosaicos ni corre análisis nuevos.
+  // El backend igual lo bloquea (403); acá solo escondemos lo que no puede usar.
+  const { perfil } = useAppContext();
+  const soloLectura = perfil?.rol === "lector";
   const [imagenes, setImagenes] = useState<ImagenMeta[]>([]);
-  const [imagenId, setImagenId] = useState<string | null>(null);
+  // El análisis en vivo y la imagen elegida viven en AnalisisContext, no acá:
+  // esta vista se desmonta al ir a otra página y el análisis tiene que seguir.
+  const analisis = useAnalisis();
+  const imagenId = analisis.imagenSeleccionada;
+  const analizando = analisis.analizando;
+  const esDeEstaImagen = analisis.imagenAnalizada !== null && analisis.imagenAnalizada === imagenId;
+  const progresoAnalisis = esDeEstaImagen ? analisis.progreso : null;
+  const detecciones = esDeEstaImagen ? analisis.detecciones : [];
   const [meta, setMeta] = useState<ImagenMeta | null>(null);
   const [cargandoLista, setCargandoLista] = useState(true);
   const [cargandoMapa, setCargandoMapa] = useState(false);
@@ -289,12 +300,13 @@ export default function FieldView() {
   const [subiendo, setSubiendo] = useState(false);
   const [progresoSubida, setProgresoSubida] = useState(0);
 
-  const [cuadrante, setCuadrante] = useState("");
-  const [confianza, setConfianza] = useState(10);
-  const [analizando, setAnalizando] = useState(false);
-  const [progresoAnalisis, setProgresoAnalisis] = useState<ChunkAnalisis | null>(null);
-  const [detecciones, setDetecciones] = useState<Deteccion[]>([]);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  // Al volver con un análisis en curso, los controles muestran con qué corre.
+  const [cuadrante, setCuadrante] = useState(() =>
+    analisis.opciones?.cuadrante ? String(analisis.opciones.cuadrante) : ""
+  );
+  const [confianza, setConfianza] = useState(() =>
+    analisis.opciones?.conf !== undefined ? Math.round(analisis.opciones.conf * 100) : 10
+  );
 
   const [historial, setHistorial] = useState<AnalisisHistorial[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
@@ -314,9 +326,14 @@ export default function FieldView() {
 
   useEffect(() => {
     cargarListado();
-    return () => eventSourceRef.current?.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Cuando termina un análisis, bien o mal, el historial tiene una fila nueva.
+  useEffect(() => {
+    if (analisis.terminados > 0 && imagenId) cargarHistorial(imagenId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analisis.terminados]);
 
   async function cargarListado(seleccionarId?: string) {
     setCargandoLista(true);
@@ -324,7 +341,10 @@ export default function FieldView() {
     try {
       const lista = await listarImagenes();
       setImagenes(lista);
-      const idAUsar = seleccionarId ?? lista[0]?.id ?? null;
+      // Al volver a la vista se retoma la imagen que estaba elegida, que es la
+      // del análisis si hay uno corriendo.
+      const anterior = lista.some((img) => img.id === imagenId) ? imagenId : null;
+      const idAUsar = seleccionarId ?? anterior ?? lista[0]?.id ?? null;
       if (idAUsar) await seleccionarImagen(idAUsar);
     } catch (err) {
       setErrorGeneral(err instanceof Error ? err.message : "No se pudo conectar con el servidor.");
@@ -334,12 +354,11 @@ export default function FieldView() {
   }
 
   async function seleccionarImagen(id: string) {
-    eventSourceRef.current?.close();
-    setAnalizando(false);
-    setProgresoAnalisis(null);
-    setDetecciones([]);
+    // Mientras se analiza el selector está deshabilitado; esto es por las dudas.
+    if (analizando && id !== analisis.imagenAnalizada) return;
+    if (id !== analisis.imagenAnalizada) analisis.descartar();
     setCargandoMapa(true);
-    setImagenId(id);
+    analisis.setImagenSeleccionada(id);
     try {
       const m = await obtenerMetadata(id);
       setMeta(m);
@@ -436,29 +455,11 @@ export default function FieldView() {
 
   function handleAnalizar() {
     if (!imagenId) return;
-    setDetecciones([]);
-    setAnalizando(true);
-    setProgresoAnalisis(null);
     setErrorGeneral(null);
-
-    eventSourceRef.current = analizarEnVivo(
-      imagenId,
-      { cuadrante: cuadrante ? Number(cuadrante) : undefined, conf: confianza / 100 },
-      (chunk) => {
-        setProgresoAnalisis(chunk);
-        setDetecciones((prev) => [...prev, ...chunk.detecciones]);
-      },
-      () => {
-        setAnalizando(false);
-        cargarHistorial(imagenId);
-      },
-      () => {
-        setAnalizando(false);
-        setErrorGeneral("El análisis se interrumpió. Probá de nuevo.");
-        cargarHistorial(imagenId);
-      }
-    );
+    analisis.iniciar(imagenId, { cuadrante: cuadrante ? Number(cuadrante) : undefined, conf: confianza / 100 });
   }
+
+  const errorVisible = errorGeneral ?? (esDeEstaImagen ? analisis.error : null);
 
   const clasesOrdenadas = desglosePorClase(detecciones);
   const claseDominante = clasesOrdenadas[0]?.clase;
@@ -487,9 +488,9 @@ export default function FieldView() {
         </div>
       </div>
 
-      {errorGeneral && (
+      {errorVisible && (
         <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-          {errorGeneral}
+          {errorVisible}
         </div>
       )}
 
@@ -504,7 +505,8 @@ export default function FieldView() {
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-700 dark:text-slate-100"
                 value={imagenId ?? ""}
                 onChange={(e) => seleccionarImagen(e.target.value)}
-                disabled={imagenes.length === 0}
+                disabled={imagenes.length === 0 || analizando}
+                title={analizando ? "Hay un análisis en curso: se puede cambiar de imagen cuando termine." : undefined}
               >
                 {imagenes.length === 0 ? (
                   <option value="">Sin imágenes cargadas</option>
@@ -519,6 +521,11 @@ export default function FieldView() {
               </select>
             </div>
 
+            {soloLectura ? (
+              <Chip color="default" variant="flat" startContent={<Eye className="h-4 w-4" />}>
+                Solo lectura: tu rol puede ver imágenes y análisis, no subir ni analizar
+              </Chip>
+            ) : (
             <div className="flex items-center gap-3">
               <label className="cursor-pointer rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-600 transition-colors hover:border-emerald-400 hover:text-emerald-600 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300">
                 <input
@@ -541,6 +548,7 @@ export default function FieldView() {
                 {subiendo ? "Subiendo..." : "Subir"}
               </Button>
             </div>
+            )}
           </div>
 
           {subiendo && (
@@ -570,18 +578,15 @@ export default function FieldView() {
             </span>
           }
         >
-          <div className="grid gap-4 pt-4 xl:grid-cols-[1.4fr_1fr]">
+          {/* 70/30: el mapa es lo principal; el panel del análisis va al costado */}
+          <div className="grid gap-4 pt-4 xl:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
             <Card className="border border-slate-200 bg-white shadow-sm dark:bg-slate-800 dark:border-slate-700">
               <CardBody className="space-y-4">
-                <div
-                  className="relative mx-auto w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
-                  style={{
-                    aspectRatio: aspecto,
-                    maxWidth: `${Math.round(ALTO_MAX_MAPA * aspecto)}px`,
-                    maxHeight: ALTO_MAX_MAPA,
-                    minHeight: 240,
-                  }}
-                >
+                {/* Todo el ancho de la tarjeta y un alto fijo según la pantalla: con
+                    el alto atado a la proporción de la imagen, una imagen angosta
+                    dejaba franjas vacías a los costados. AjustarVista encuadra el
+                    ortomosaico adentro, sea cual sea su forma. */}
+                <div className="relative h-[68vh] min-h-[420px] w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900">
                   {!imagenId && !cargandoLista ? (
                     <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-slate-500 dark:text-slate-400">
                       <Camera className="h-8 w-8" />
@@ -713,14 +718,57 @@ export default function FieldView() {
                     />
                   </div>
 
-                  <Button
-                    color="primary"
-                    className="w-full dark:bg-blue-700 dark:text-blue-100 dark:hover:bg-blue-600"
-                    isDisabled={!imagenId || analizando}
-                    onPress={handleAnalizar}
-                  >
-                    {analizando ? "Analizando..." : "Analizar (en vivo)"}
-                  </Button>
+                  {soloLectura ? (
+                    <p className="rounded-2xl bg-slate-100 p-3 text-center text-sm text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                      Tu rol es de solo lectura: podés ver el historial, pero no correr análisis nuevos.
+                    </p>
+                  ) : analizando ? (
+                    // Las órdenes se cumplen entre un bloque y el siguiente, así
+                    // que el botón queda en espera hasta que el stream lo confirma.
+                    <div className="grid grid-cols-2 gap-2">
+                      {analisis.pausado ? (
+                        <Button
+                          color="success"
+                          variant="flat"
+                          startContent={<Play className="h-4 w-4" />}
+                          isLoading={analisis.ordenPendiente === "reanudar"}
+                          isDisabled={analisis.ordenPendiente === "cancelar"}
+                          onPress={analisis.reanudar}
+                        >
+                          Reanudar
+                        </Button>
+                      ) : (
+                        <Button
+                          color="warning"
+                          variant="flat"
+                          startContent={<Pause className="h-4 w-4" />}
+                          isLoading={analisis.ordenPendiente === "pausar"}
+                          isDisabled={analisis.ordenPendiente === "cancelar"}
+                          onPress={analisis.pausar}
+                        >
+                          Pausar
+                        </Button>
+                      )}
+                      <Button
+                        color="danger"
+                        variant="flat"
+                        startContent={<Square className="h-4 w-4" />}
+                        isLoading={analisis.ordenPendiente === "cancelar"}
+                        onPress={analisis.cancelar}
+                      >
+                        Cancelar
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      color="primary"
+                      className="w-full dark:bg-blue-700 dark:text-blue-100 dark:hover:bg-blue-600"
+                      isDisabled={!imagenId}
+                      onPress={handleAnalizar}
+                    >
+                      Analizar (en vivo)
+                    </Button>
+                  )}
                 </div>
 
                 <AnimatePresence>
@@ -734,7 +782,17 @@ export default function FieldView() {
                       <AnilloProgreso progreso={progresoAnalisis?.progreso_pct ?? 0} />
                       <div className="min-w-0 flex-1 space-y-2">
                         <span className="block font-medium text-slate-700 dark:text-slate-200">
-                          {analizando ? "Procesando celdas..." : "Análisis completado"}
+                          {analizando
+                            ? analisis.ordenPendiente === "cancelar"
+                              ? "Cancelando..."
+                              : analisis.pausado
+                              ? "En pausa"
+                              : "Procesando celdas..."
+                            : analisis.cancelado
+                            ? "Análisis cancelado: lo procesado quedó guardado"
+                            : analisis.error
+                            ? "Análisis interrumpido"
+                            : "Análisis completado"}
                         </span>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-600">
                           <motion.div

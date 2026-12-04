@@ -44,6 +44,16 @@ export interface ChunkAnalisis {
   activas: number;
   detecciones: Deteccion[];
   total_acumuladas: number;
+  /**
+   * Solo en el chunk que cierra una pasada, si al terminarla se unieron
+   * detecciones partidas por el borde de una celda o se borraron repetidas: lo
+   * guardado ya no es lo que llegó suelto, y hay que leerlo de vuelta.
+   */
+  fusion?: { grupos: number; fusionadas: number; suprimidas: number; escala: number };
+  /** Viene al entrar en pausa (true), mientras dura (cada ~15 s) y al reanudar (false). */
+  pausado?: boolean;
+  /** El último chunk de un análisis cancelado; después llega el evento `fin`. */
+  cancelado?: boolean;
 }
 
 export interface AnalisisHistorial {
@@ -55,7 +65,7 @@ export interface AnalisisHistorial {
   fecha_fin: string | null;
   total_celdas: number;
   celdas_activas: number | null;
-  estado: "en_progreso" | "completo" | "error";
+  estado: "en_progreso" | "completo" | "cancelado" | "error";
   usuario_nombre: string | null;
   total_detecciones: number;
 }
@@ -128,7 +138,8 @@ export interface OpcionesAnalisis {
 
 /**
  * Abre un stream SSE contra /analizar-stream. Devuelve el EventSource para
- * que el caller pueda cerrarlo (por ejemplo, al desmontar el componente).
+ * poder cerrarlo, lo que corta el análisis en el servidor: por eso lo maneja
+ * AnalisisContext y no la vista, que se desmonta al cambiar de página.
  */
 export function analizarEnVivo(
   id: string,
@@ -146,13 +157,17 @@ export function analizarEnVivo(
   const es = new EventSource(url);
 
   es.onmessage = (event) => {
-    const chunk: ChunkAnalisis = JSON.parse(event.data);
-    onChunk(chunk);
-    if (chunk.bloque >= chunk.total_bloques) {
-      es.close();
-      onFin();
-    }
+    onChunk(JSON.parse(event.data) as ChunkAnalisis);
   };
+
+  // El servidor avisa que terminó con un evento propio, después de fusionar.
+  // No alcanza con ver el último bloque: la fusión viene después, y cerrar ahí
+  // la cortaba. Y si el stream solo terminara, el EventSource lo tomaría como
+  // un corte y volvería a conectarse, o sea, a lanzar otro análisis.
+  es.addEventListener("fin", () => {
+    es.close();
+    onFin();
+  });
 
   es.onerror = () => {
     es.close();
@@ -160,6 +175,21 @@ export function analizarEnVivo(
   };
 
   return es;
+}
+
+export type AccionAnalisis = "pausar" | "reanudar" | "cancelar";
+
+/**
+ * Pausa, reanuda o cancela un análisis en curso. El servidor solo anota la
+ * orden y responde: el efecto llega después por el stream, con un chunk que
+ * lleva `pausado` o `cancelado`.
+ */
+export async function controlarAnalisis(imagenId: string, analisisId: number, accion: AccionAnalisis): Promise<void> {
+  const res = await fetch(`${ApiConfig.baseURL}/imagenes/${imagenId}/analisis/${analisisId}/${accion}`, {
+    method: "POST",
+    headers: headerAuth(),
+  });
+  if (!res.ok) return manejarError(res, "No se pudo enviar la orden al análisis.");
 }
 
 // =====================================
