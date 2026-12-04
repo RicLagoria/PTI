@@ -9,13 +9,21 @@ cd "$(dirname "$0")/.."
 COMPOSE="docker compose -f compose.dev.yml -f compose.pdc.yml"
 CERT=nginx/certs/agrovision.crt
 bash pdc/escalar.sh 3 > /dev/null
+# El token se saca con sed y no con Python: el comando se llama python en
+# Windows y python3 en Linux, y así el script anda igual en los dos.
 TOKEN=$(curl -s --cacert "$CERT" -X POST -H "Content-Type: application/json" \
   -d '{"usuario":"lector","contrasena":"Lector2026!"}' https://localhost/api/auth/login \
-  | python -c "import sys,json;print(json.load(sys.stdin)['token'])" | tr -d '\r')
+  | tr -d '\r' | sed -nE 's/.*"token" *: *"([^"]+)".*/\1/p')
+if [ -z "$TOKEN" ]; then
+  echo "No se pudo entrar como 'lector': ¿existe la cuenta, o el gateway respondió 429?" >&2
+  exit 1
+fi
 VICTIMA=$($COMPOSE ps -q cliente-api | sed -n 2p)
+# Por HTTP/2 los nombres de cabecera llegan en minúsculas y por HTTP/1.1 no, y
+# cuál de los dos usa curl depende de cómo esté compilado: se compara sin caja.
 pedir() {
   curl -s --cacert "$CERT" -o /dev/null -D - -H "Authorization: Bearer $TOKEN" https://localhost/api/imagenes \
-    | tr -d '\r' | awk '/^HTTP/{c=$2} /^X-Atendido-Por/{sub(/^X-Atendido-Por: */, ""); gsub(/ /, ""); r=$0} END{print c, r}'
+    | tr -d '\r' | awk '/^HTTP/{c=$2} tolower($0) ~ /^x-atendido-por:/{sub(/^[^:]*: */, ""); gsub(/ /, ""); r=$0} END{print c, r}'
 }
 ok=0; mal=0
 for i in $(seq 1 60); do

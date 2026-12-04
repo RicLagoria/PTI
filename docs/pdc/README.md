@@ -42,6 +42,9 @@ CLIENTE_API_URL=https://host.docker.internal/api docker compose -p agrovision-en
 
 ## Scripts de prueba
 
+Los comandos de acá abajo y los de cada entrega dicen `python`, que es el nombre en
+Windows. En Linux suele ser `python3`. Los `.sh` no necesitan Python en la máquina.
+
 | Qué prueba | Comando |
 |---|---|
 | Roles: el lector recibe 403 al escribir | `python docs/pdc/entrega-5-seguridad/probar_roles.py` |
